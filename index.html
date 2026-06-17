@@ -1,0 +1,398 @@
+{\rtf1\ansi\ansicpg1252\cocoartf2870
+\cocoatextscaling0\cocoaplatform0{\fonttbl\f0\fswiss\fcharset0 Helvetica;}
+{\colortbl;\red255\green255\blue255;}
+{\*\expandedcolortbl;;}
+\margl1440\margr1440\vieww12720\viewh7800\viewkind0
+\pard\tx720\tx1440\tx2160\tx2880\tx3600\tx4320\tx5040\tx5760\tx6480\tx7200\tx7920\tx8640\pardirnatural\partightenfactor0
+
+\f0\fs24 \cf0 <!DOCTYPE html>\
+<html>\
+<head>\
+<meta charset="UTF-8">\
+<title>World Cup Tracker</title>\
+\
+<style>\
+body \{ font-family: Arial; margin:0; background:#f5f5f5; \}\
+\
+.header \{ padding:15px; background:#111; color:white; \}\
+\
+.controls \{\
+  padding:10px;\
+  display:flex;\
+  flex-wrap:wrap;\
+  gap:8px;\
+  background:#eee;\
+\}\
+\
+button \{\
+  padding:8px 10px;\
+  border:none;\
+  background:#333;\
+  color:white;\
+  border-radius:5px;\
+  cursor:pointer;\
+\}\
+\
+button.active \{ background:#007bff; \}\
+\
+.card \{\
+  background:white;\
+  margin:10px;\
+  padding:10px;\
+  border-radius:8px;\
+\}\
+\
+table \{\
+  width:100%;\
+  border-collapse:collapse;\
+  font-size:14px;\
+\}\
+\
+th,td \{\
+  border:1px solid #ddd;\
+  padding:6px;\
+  text-align:center;\
+\}\
+\
+.qualify \{ background:#d4edda; \}\
+.third \{ background:#fff3cd; \}\
+.out \{ background:#f8d7da; \}\
+\
+@media(max-width:700px)\{\
+  .bracket-wrapper \{\
+    flex-direction:column;\
+  \}\
+\}\
+\
+/* BRACKET */\
+.bracket-wrapper \{\
+  display:flex;\
+  justify-content:space-between;\
+  gap:20px;\
+\}\
+\
+.bracket-side \{\
+  flex:1;\
+\}\
+\
+.bracket-match \{\
+  margin-bottom:20px;\
+\}\
+\
+.bracket-team \{\
+  border:1px solid #ccc;\
+  padding:6px;\
+  background:white;\
+\}\
+\
+.bracket-team:first-child \{\
+  border-bottom:none;\
+\}\
+\
+.bracket-title \{\
+  text-align:center;\
+  font-weight:bold;\
+  margin-bottom:10px;\
+\}\
+\
+#status \{ padding:5px 10px; \}\
+\
+.modal \{\
+  background:white;\
+  padding:20px;\
+  margin:20px;\
+  border-radius:8px;\
+\}\
+</style>\
+</head>\
+\
+<body>\
+\
+<div class="header">\
+  <h2>World Cup Tracker</h2>\
+  <p id="lastUpdated">Last Updated: Never</p>\
+</div>\
+\
+<div class="controls">\
+  <button onclick="setView('standings')" id="btnStandings">Standings</button>\
+  <button onclick="setView('bracket')" id="btnBracket">Round of 32</button>\
+  <button onclick="updateData(true)">Update Now</button>\
+  <button onclick="changeApiKey()">Change API Key</button>\
+</div>\
+\
+<p id="status">\uc0\u9898  Not connected</p>\
+\
+<div id="app"></div>\
+\
+<script>\
+\
+// ---------------- FIFA RANKINGS ----------------\
+const FIFA_RANKINGS = \{\
+  "Argentina":1,"France":2,"Brazil":3,"England":4,"Belgium":5,\
+  "Netherlands":6,"Portugal":7,"Spain":8,"Italy":9,"Croatia":10,\
+  "USA":11,"Mexico":12,"Morocco":13,"Switzerland":14,"Germany":15,\
+  "Colombia":16,"Uruguay":17,"Denmark":18,"Japan":19,"Senegal":20,\
+  "South Korea":21,"Australia":22,"Turkey":23,"Canada":24,"Paraguay":25,\
+  "Scotland":26,"Czechia":27,"Bosnia":28,"Qatar":29,"Haiti":30,"South Africa":31\
+\};\
+\
+function getRanking(team)\{\
+  return FIFA_RANKINGS[team] || "-";\
+\}\
+\
+// ---------------- STATE ----------------\
+let API_KEY = localStorage.getItem("wc_api_key") || null;\
+let view="standings";\
+let lastUpdateTime=null;\
+let groups=\{\};\
+let bracket=[];\
+\
+init();\
+\
+function init()\{\
+  updateData(true);\
+  setInterval(updateData,15*60*1000);\
+\}\
+\
+// ---------------- API MODAL ----------------\
+function showApiModal(msg="")\{\
+  document.getElementById("app").innerHTML = `\
+    <div class="modal">\
+      <h3>Enter API Key</h3>\
+      $\{msg ? `<p style="color:red">$\{msg\}</p>` : ""\}\
+      <input type="password" id="apiKeyInput" placeholder="API Key" style="width:100%;padding:8px;margin:10px 0;"/>\
+      <button onclick="saveApiKey()">Save</button>\
+      <p><b>Get one:</b></p>\
+      <a href="https://www.football-data.org/client/register" target="_blank">\
+        Register here\
+      </a>\
+    </div>\
+  `;\
+\}\
+\
+function saveApiKey()\{\
+  let val=document.getElementById("apiKeyInput").value.trim();\
+  if(!val)\{ showApiModal("Enter a valid key"); return; \}\
+  API_KEY=val;\
+  localStorage.setItem("wc_api_key",API_KEY);\
+  updateData(true);\
+\}\
+\
+function changeApiKey()\{\
+  localStorage.removeItem("wc_api_key");\
+  API_KEY=null;\
+  showApiModal();\
+\}\
+\
+function ensureApiKey()\{\
+  if(!API_KEY)\{\
+    showApiModal();\
+    throw new Error("No key");\
+  \}\
+\}\
+\
+// ---------------- STATUS ----------------\
+function setStatus(type,text)\{\
+  let el=document.getElementById("status");\
+  if(type==="ok") el.innerHTML="\uc0\u55357 \u57314  "+text;\
+  else if(type==="error") el.innerHTML="\uc0\u55357 \u56628  "+text;\
+  else el.innerHTML="\uc0\u9898  "+text;\
+\}\
+\
+// ---------------- FETCH ----------------\
+async function fetchMatches()\{\
+  ensureApiKey();\
+\
+  try\{\
+    setStatus("neutral","Connecting...");\
+\
+    let res=await fetch("https://api.football-data.org/v4/competitions/WC/matches",\{\
+      headers:\{ "X-Auth-Token":API_KEY \}\
+    \});\
+\
+    if(res.status===401)\{\
+      setStatus("error","Invalid key");\
+      showApiModal("Invalid API key");\
+      throw new Error();\
+    \}\
+\
+    let data=await res.json();\
+    setStatus("ok","Connected");\
+\
+    return data.matches.map(m=>(\{\
+      group:m.group?.replace("Group ",""),\
+      home:m.homeTeam.name,\
+      away:m.awayTeam.name,\
+      hg:m.score.fullTime.home,\
+      ag:m.score.fullTime.away,\
+      status:m.status==="FINISHED"?"FINISHED":"LIVE",\
+      time:m.utcDate\
+    \}));\
+\
+  \}catch(e)\{\
+    setStatus("error","Connection failed");\
+    throw e;\
+  \}\
+\}\
+\
+// ---------------- UPDATE ----------------\
+async function updateData(force=false)\{\
+  let matches=await fetchMatches();\
+\
+  if(!force && !shouldUpdate(matches)) return;\
+\
+  groups=buildGroups(matches);\
+  bracket=buildBracket(groups);\
+\
+  lastUpdateTime=new Date().toISOString();\
+  document.getElementById("lastUpdated").innerText=\
+    "Last Updated: "+new Date().toLocaleString();\
+\
+  render();\
+\}\
+\
+function shouldUpdate(matches)\{\
+  let latest=matches.filter(m=>m.status==="FINISHED")\
+    .sort((a,b)=>new Date(b.time)-new Date(a.time))[0];\
+\
+  if(!latest) return false;\
+  if(!lastUpdateTime) return true;\
+\
+  return new Date(latest.time)>new Date(lastUpdateTime);\
+\}\
+\
+// ---------------- STANDINGS ----------------\
+function buildGroups(matches)\{\
+  let table=\{\};\
+\
+  matches.forEach(m=>\{\
+    if(m.status!=="FINISHED"||!m.group) return;\
+\
+    if(!table[m.group]) table[m.group]=\{\};\
+\
+    [m.home,m.away].forEach(t=>\{\
+      if(!table[m.group][t])\{\
+        table[m.group][t]=\{team:t,pts:0,gf:0,ga:0,p:0\};\
+      \}\
+    \});\
+\
+    let h=table[m.group][m.home];\
+    let a=table[m.group][m.away];\
+\
+    h.p++; a.p++;\
+    h.gf+=m.hg; h.ga+=m.ag;\
+    a.gf+=m.ag; a.ga+=m.hg;\
+\
+    if(m.hg>m.ag) h.pts+=3;\
+    else if(m.ag>m.hg) a.pts+=3;\
+    else \{h.pts++;a.pts++;\}\
+  \});\
+\
+  Object.keys(table).forEach(g=>\{\
+    table[g]=Object.values(table[g]).map(t=>\{\
+      t.gd=t.gf-t.ga;\
+      return t;\
+    \}).sort((a,b)=>b.pts-a.pts||b.gd-a.gd||b.gf-a.gf);\
+  \});\
+\
+  return table;\
+\}\
+\
+function getBestThirds(groups)\{\
+  let t=[];\
+  Object.values(groups).forEach(g=>\{ if(g[2]) t.push(g[2]); \});\
+  return t.sort((a,b)=>b.pts-a.pts||b.gd-a.gd||b.gf-a.gf).slice(0,8);\
+\}\
+\
+// ---------------- BRACKET ----------------\
+function buildBracket(groups)\{\
+  let thirds=getBestThirds(groups);\
+  let winners=Object.values(groups).map(g=>g[0]).filter(Boolean);\
+  let matches=[];\
+\
+  for(let i=0;i<16;i++)\{\
+    matches.push(\{\
+      home:winners[i]?.team||"TBD",\
+      away:thirds[15-i]?.team||"TBD"\
+    \});\
+  \}\
+\
+  return matches;\
+\}\
+\
+// ---------------- RENDER ----------------\
+function setView(v)\{ view=v; render(); \}\
+\
+function render()\{\
+  document.getElementById("btnStandings").classList.toggle("active",view==="standings");\
+  document.getElementById("btnBracket").classList.toggle("active",view==="bracket");\
+\
+  if(view==="standings") renderStandings();\
+  else renderBracket();\
+\}\
+\
+function renderStandings()\{\
+  let html="";\
+  let thirds=getBestThirds(groups);\
+\
+  Object.keys(groups).sort().forEach(g=>\{\
+    html+=`<div class="card"><h3>Group $\{g\}</h3><table>\
+    <tr><th>Team</th><th>P</th><th>Pts</th><th>GD</th></tr>`;\
+\
+    groups[g].forEach((t,i)=>\{\
+      let cls=i<2?"qualify":thirds.find(x=>x.team===t.team)?"third":"out";\
+      html+=`<tr class="$\{cls\}">\
+        <td>#$\{getRanking(t.team)\} $\{t.team\}</td>\
+        <td>$\{t.p\}</td>\
+        <td>$\{t.pts\}</td>\
+        <td>$\{t.gd\}</td>\
+      </tr>`;\
+    \});\
+\
+    html+="</table></div>";\
+  \});\
+\
+  document.getElementById("app").innerHTML=html;\
+\}\
+\
+function renderBracket()\{\
+  let left = bracket.slice(0,8);\
+  let right = bracket.slice(8,16);\
+\
+  let html = `\
+    <div class="card">\
+      <h3>Round of 32</h3>\
+      <div class="bracket-wrapper">\
+\
+        <div class="bracket-side">\
+          <div class="bracket-title">Left Side</div>\
+          $\{left.map(m=>`\
+            <div class="bracket-match">\
+              <div class="bracket-team">#$\{getRanking(m.home)\} $\{m.home\}</div>\
+              <div class="bracket-team">#$\{getRanking(m.away)\} $\{m.away\}</div>\
+            </div>\
+          `).join("")\}\
+        </div>\
+\
+        <div class="bracket-side">\
+          <div class="bracket-title">Right Side</div>\
+          $\{right.map(m=>`\
+            <div class="bracket-match">\
+              <div class="bracket-team">#$\{getRanking(m.home)\} $\{m.home\}</div>\
+              <div class="bracket-team">#$\{getRanking(m.away)\} $\{m.away\}</div>\
+            </div>\
+          `).join("")\}\
+        </div>\
+\
+      </div>\
+    </div>\
+  `;\
+\
+  document.getElementById("app").innerHTML = html;\
+\}\
+\
+</script>\
+\
+</body>\
+</html>\
+}
